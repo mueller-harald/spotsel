@@ -41,6 +41,7 @@ class Photo:
     score: float = 0.0
     group: int = -1
     aircraft: bool | None = None                        # laut YOLO Flugzeug ja/nein, None = unbekannt
+    yolo_miss: bool = False                             # YOLO lief, fand aber kein Flugzeug
     view: str = ""                                      # seite | front/heck | unten/oben | unklar
     view_info: str = ""                                 # Messwerte der Ansichtsbestimmung
     category: str = ""                                  # selected | offtopic | specials | trash | unsorted

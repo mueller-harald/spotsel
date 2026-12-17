@@ -65,6 +65,8 @@ Die Originale werden **unverändert verschoben**, in Unterverzeichnisse des Eing
   Die Spalten `kategorie` und `grund` erklären jede Entscheidung.
 - Findet YOLO in einem Bild kein Flugzeug, das Bild liegt aber zeitlich in einer Serie mit
   erkannten Flugzeugen, gilt es nicht als offtopic (meist angeschnitten oder verwischt → trash).
+  In `specials` landet ein Bild ohne YOLO-Treffer nie; sieht sein Umriss nach Front- oder
+  Bauchansicht aus (meist ein Vogel), kommt es nach `offtopic`.
 
 ### Korrigierte Kopien (mit `-o`)
 

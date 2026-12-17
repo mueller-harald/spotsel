@@ -140,11 +140,13 @@ def _preload_yolo(cfg: Config, log=print) -> None:
 def _rescue_missed_aircraft(photos: list[Photo], cfg: Config) -> None:
     """Findet YOLO in einem Bild kein Flugzeug, liegt es aber zeitlich innerhalb einer Serie
     mit erkannten Flugzeugen (z. B. angeschnitten, stark verwischt), gilt es nicht als offtopic,
-    sondern läuft normal mit (landet dann meist in trash)."""
+    sondern läuft normal mit (landet dann meist in trash). In specials kommt es nie (siehe pre_categorize)."""
     hits = sorted(p.taken for p in photos if p.aircraft)
     for p in photos:
-        if p.aircraft is False and any(abs((t - p.taken).total_seconds()) <= cfg.gap_seconds for t in hits):
-            p.aircraft = None
+        if p.aircraft is False:
+            p.yolo_miss = True
+            if any(abs((t - p.taken).total_seconds()) <= cfg.gap_seconds for t in hits):
+                p.aircraft = None
 
 def pre_categorize(p: Photo, cfg: Config) -> None:
     """Kategorien, die ohne Serienvergleich feststehen: offtopic, specials (und Lesefehler)."""
@@ -155,7 +157,12 @@ def pre_categorize(p: Photo, cfg: Config) -> None:
     elif p.bbox_source == "fallback":            # ohne YOLO nicht sicher entscheidbar
         p.category, p.reason = sorting.UNSORTED, "kein Flugzeug gefunden (ohne YOLO unsicher)"
     elif cfg.specials and p.view in (detect.VIEW_FRONT, detect.VIEW_STEEP):
-        p.category, p.reason = sorting.SPECIALS, f"Ansicht {p.view}"
+        if p.yolo_miss:
+            # Ansicht nur aus dem Heuristik-Umriss: ein kompakter Fleck ohne YOLO-Treffer ist
+            # meist ein Vogel o. Ä., kein Flugzeug von unten/vorn → nie specials
+            p.category, p.reason = sorting.OFFTOPIC, f"kein Flugzeug erkannt (YOLO), Umriss {p.view}"
+        else:
+            p.category, p.reason = sorting.SPECIALS, f"Ansicht {p.view}"
 
 
 def categorize_group(g: list[Photo], chosen: list[Photo], cfg: Config) -> None:
