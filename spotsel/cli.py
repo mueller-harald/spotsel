@@ -32,8 +32,10 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--per-object", type=int, choices=[1, 2], default=2, help="Bilder je Flugzeug (2)")
     g.add_argument("--weights", default="0.5,0.3,0.2", help="Gewichte Schärfe,Sonne,Kennzeichen")
     g.add_argument("--ocr", choices=["top", "all", "none"], default="top",
-                   help="OCR für die besten N je Serie (top), alle Bilder oder gar nicht")
-    g.add_argument("--ocr-top", type=int, default=5, help="N für --ocr top (5)")
+                   help="Kennzeichen (Claude) für die besten N je Serie (top), alle Bilder oder gar nicht")
+    g.add_argument("--ocr-top", type=int, default=2, help="N für --ocr top (2)")
+    g.add_argument("--ocr-model", default=registration.DEFAULT_MODEL,
+                   help=f"Claude-Modell für die Kennzeichen ({registration.DEFAULT_MODEL}; günstiger: claude-haiku-5-5)")
     g.add_argument("--detector", choices=["auto", "yolo", "heuristic"], default="auto")
     g.add_argument("--yolo-model", default="yolo11n-seg.pt",
                    help="YOLO-Modell; ein Segmentierungsmodell (-seg) wird für die Ansichtserkennung gebraucht")
@@ -92,7 +94,7 @@ def main(argv=None) -> int:
 
     cfg = Config(gap_seconds=a.gap, per_object=a.per_object,
                  weights=tuple(float(x) for x in a.weights.split(",")),
-                 ocr_mode=a.ocr, ocr_top_n=a.ocr_top, detector=a.detector, yolo_model=a.yolo_model,
+                 ocr_mode=a.ocr, ocr_top_n=a.ocr_top, ocr_model=a.ocr_model, detector=a.detector, yolo_model=a.yolo_model,
                  level=not a.no_level, max_level_angle=a.max_angle, crop=not a.no_crop,
                  aspect=a.aspect, margin_x=a.margin, margin_y=a.margin_v, quality=a.quality,
                  dry_run=a.dry_run, specials=not a.no_specials, corrected_copy=not a.no_copy, trash_sharp_rel=a.trash_sharp,
@@ -101,10 +103,11 @@ def main(argv=None) -> int:
         cfg.reg_tags = a.reg_tag
     if a.workers:
         cfg.workers = a.workers
-    if cfg.ocr_mode != "none" and not registration.available():
-        print("Hinweis: Tesseract-OCR nicht gefunden – Kennzeichen werden nicht gelesen "
-              "(Installation siehe README).")
-        cfg.ocr_mode = "none"
+    if cfg.ocr_mode != "none":
+        why = registration.available(cfg.ocr_model)
+        if why:
+            print(f"Hinweis: Kennzeichen werden nicht gelesen – {why} (Einrichtung siehe README).")
+            cfg.ocr_mode = "none"
     if not metadata.exiftool_path():
         print("Hinweis: ExifTool nicht gefunden – Kennzeichen wird nur als XMP/Windows-Stichwort "
               "geschrieben, IPTC entfällt.")

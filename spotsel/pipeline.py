@@ -27,7 +27,8 @@ class Config:
     second_min_ratio: float = 0.92
     weights: tuple[float, float, float] = (0.5, 0.3, 0.2)   # Schärfe, Sonne, Kennzeichen
     ocr_mode: str = "top"          # "top" | "all" | "none"
-    ocr_top_n: int = 5
+    ocr_top_n: int = 2
+    ocr_model: str = registration.DEFAULT_MODEL
     detector: str = "auto"
     yolo_model: str = "yolo11n-seg.pt"
     level: bool = True
@@ -92,9 +93,9 @@ def analyze(path: Path, cfg: Config) -> Photo:
     return p
 
 
-def ocr(p: Photo) -> Photo:
+def ocr(p: Photo, cfg: Config) -> Photo:
     work = _load_work(p.path, p.angle)
-    r = registration.read_registration(work, p.bbox)
+    r = registration.read_registration(work, p.bbox, cfg.ocr_model)
     if r:
         p.reg_text, p.reg_conf, p.reg_complete, p.reg_box = r.text, r.conf, r.complete, r.box
     return p
@@ -105,6 +106,13 @@ def _pmap(fn, items, workers):
         return [fn(i) for i in items]
     with ProcessPoolExecutor(max_workers=workers) as ex:
         return list(ex.map(fn, items, chunksize=1))
+
+
+class _Ocr:
+    def __init__(self, cfg): self.cfg = cfg
+
+    def __call__(self, p):
+        return ocr(p, self.cfg)
 
 
 class _Analyze:
@@ -281,7 +289,7 @@ def process_output(p: Photo, reg: str | None, out_dir: Path, cfg: Config,
 def run_single(path: Path, out_dir: Path, cfg: Config, log=print) -> dict:
     p = analyze(path, cfg)
     if cfg.ocr_mode != "none":
-        ocr(p)
+        ocr(p, cfg)
     reg = p.reg_text if p.reg_conf >= 0.6 else None
     row = _row(p, reg, selected=True)
     if not cfg.dry_run:
@@ -322,8 +330,8 @@ def run_folder(folder: Path, out_dir: Path | None, cfg: Config, recursive: bool 
             score_group(g, cfg)
             ranked = sorted(g, key=lambda p: p.score, reverse=True)
             todo += ranked if cfg.ocr_mode == "all" else ranked[:cfg.ocr_top_n]
-        log(f"Kennzeichen-OCR für {len(todo)} Bilder …")
-        done = {d.path: d for d in _pmap(ocr, todo, cfg.workers)}
+        log(f"Kennzeichen lesen (Claude) für {len(todo)} Bilder …")
+        done = {d.path: d for d in _pmap(_Ocr(cfg), todo, cfg.workers)}
         cands = [done.get(p.path, p) for p in cands]
         # Serien mit OCR-Ergebnissen neu bilden (trennt z. B. zwei Flugzeuge kurz hintereinander)
         groups = grouping.group_photos(cands, cfg.gap_seconds, cfg.min_similarity)

@@ -8,10 +8,12 @@ formatfüllend zu und schreibt das erkannte Kennzeichen in die Metadaten.
 
 1. Python 3.10 oder neuer
 2. `pip install -r requirements.txt` (oder `pip install -e .`, dann gibt es den Befehl `spotsel`)
-4. **Tesseract-OCR** installieren
-   - Windows: Installer von UB Mannheim (github.com/UB-Mannheim/tesseract), Pfad zu `tesseract.exe` in PATH aufnehmen
-   - macOS: `brew install tesseract`
-   - Linux: `sudo apt install tesseract-ocr`
+4. **Kennzeichen lesen mit Claude:** Zugang zur Claude-API (Console-Konto, getrennt von claude.ai,
+   eigene Abrechnung): `ant auth login` im Browser anmelden, oder `ANTHROPIC_API_KEY` setzen.
+   Ohne Zugang läuft spotsel trotzdem, nur ohne Kennzeichen.
+   Kosten grob: ein Ausschnitt ≈ 1.500–3.000 Bild-Tokens; mit `claude-opus-5-5` (Standard) etwa
+   1 Cent pro Bild, mit `--ocr-model claude-haiku-5-5` etwa 0,03 Cent. Gelesen werden je Serie
+   nur die 2 vorläufig besten Bilder (`--ocr-top`).
 5. **Empfohlen:** ExifTool (exiftool.org), damit alle Metadaten des Originals
    (EXIF, IPTC, XMP) übernommen werden und das Kennzeichen auch in IPTC landet.
 6. **Empfohlen für echte Fotos:** `pip install ultralytics` – dann wird das Flugzeug
@@ -82,7 +84,9 @@ Die Originale werden nie verändert.
 | `--gap` | 10 | Sekunden Pause, ab der eine neue Serie (neues Flugzeug) beginnt |
 | `--per-object` | 2 | 1 oder 2 Bilder je Flugzeug |
 | `--weights` | 0.5,0.3,0.2 | Gewichtung Schärfe, Sonne, Kennzeichen |
-| `--ocr` | top | OCR nur für die 5 vorläufig besten je Serie (`all` = alle, langsamer) |
+| `--ocr` | top | Kennzeichen nur für die vorläufig besten je Serie lesen (`all` = alle, teurer; `none` = aus) |
+| `--ocr-top` | 2 | wie viele je Serie bei `--ocr top` |
+| `--ocr-model` | claude-opus-5-5 | Claude-Modell; günstiger: `claude-haiku-5-5` |
 | `--aspect` | original | Seitenverhältnis des Zuschnitts: `original`, `3:2`, `16:9`, `frei` |
 | `--margin` | 0.06 | Luft links/rechts, Anteil der Flugzeuglänge |
 | `--max-angle` | 8 | größte Horizontkorrektur in Grad |
@@ -115,8 +119,8 @@ Ohne ExifTool: XMP dc:subject/dc:title und Windows-Stichwort (XPKeywords).
 5. **Bewertung**
    - Schärfe: Kantensteilheit auf dem Flugzeug, relativ zum schärfsten Bild der Serie
    - Sonne: Kontrast und Lichter auf dem Flugzeug, Farbsättigung, blauer Himmel; Gegenlicht wird abgewertet
-   - Kennzeichen: per OCR gelesen und gegen ICAO-Präfixe geprüft; die Serie „stimmt ab“.
-     Bilder, in denen die OCR scheiterte, bekommen fast volle Punkte, wenn die Stelle des
+   - Kennzeichen: von Claude gelesen (nur wenn vollständig lesbar, nie geraten; dazu die Lage im Bild);
+     die Serie „stimmt ab“. Bilder, in denen es nicht gelesen wurde, bekommen fast volle Punkte, wenn die Stelle des
      Kennzeichens vollständig im Bild liegt
    - Abzug, wenn das Flugzeug vom Bildrand angeschnitten ist
 6. **Auswahl:** bestes Bild; ein zweites nur, wenn es fast gleich gut ist und sich
@@ -128,7 +132,7 @@ Ohne ExifTool: XMP dc:subject/dc:title und Windows-Stichwort (XPKeywords).
 
 - JPEG, TIFF, PNG – keine RAW-Dateien
 - Heuristik-Erkennung ohne YOLO bei grau-in-grau-Motiven unvollständig
-- OCR liest Kennzeichen in Standardschrift zuverlässig; Spezial-Lackierungen,
-  sehr kleine oder schräge Schrift nicht immer
+- Kennzeichen brauchen Internet und die Claude-API; ein nur halb sichtbares Kennzeichen
+  (z. B. nur „GWL“ auf der Bugfahrwerksklappe) wird bewusst nicht ergänzt
 - Getestet mit synthetischen Testserien (`tests/make_testset.py`), noch nicht mit echten Spotterfotos;
   die Schwellen für trash und specials müssen an echten Bildern noch justiert werden
