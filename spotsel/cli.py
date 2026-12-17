@@ -113,7 +113,7 @@ def main(argv=None) -> int:
         rows = [run_single(src, out, cfg)]
     else:
         rows = run_folder(src, out, cfg, recursive=a.recursive)
-    report = (out if out is not None else src) / "spotsel_report.csv"
+    report = (out if out is not None else src) / "spotsel_report.md"
     write_report(rows, report)
     if not rows:
         print("Keine (neuen) Bilder gefunden.")

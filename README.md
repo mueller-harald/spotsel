@@ -59,7 +59,7 @@ Die Originale werden **unverändert verschoben**, in Unterverzeichnisse des Eing
 - Nichts wird überschrieben; bei gleichem Namen wird `_2`, `_3` … angehängt.
 - Mit `-r` bleibt die Ordnerstruktur erhalten (`selected/Unterordner/…`); bereits
   einsortierte Bilder werden bei einem weiteren Lauf übersprungen.
-- `--dry-run` zeigt nur im Report (`spotsel_report.csv` im Eingabeordner), was wohin käme.
+- `--dry-run` zeigt nur im Report (`spotsel_report.md` im Eingabeordner), was wohin käme.
   Die Spalten `kategorie` und `grund` erklären jede Entscheidung.
 - Findet YOLO in einem Bild kein Flugzeug, das Bild liegt aber zeitlich in einer Serie mit
   erkannten Flugzeugen, gilt es nicht als offtopic (meist angeschnitten oder verwischt → trash).
@@ -70,8 +70,8 @@ Ergebnis im Ausgabeverzeichnis:
 
 - `20261210_110000_D-AIBA_IMG_102.jpg` – Datum_Uhrzeit_Kennzeichen_Originalname
   (`unbekannt`, wenn kein Kennzeichen sicher gelesen wurde)
-- `spotsel_report.csv` – alle Bilder mit Serie, Teilnoten, Score, Auswahl, Drehwinkel
-  (Semikolon-getrennt, öffnet direkt in Excel)
+- `spotsel_report.md` – Markdown-Report: Übersicht je Kategorie, dann je Serie eine Tabelle
+  aller Bilder mit Teilnoten, Score, Auswahl, Drehwinkel (leere Spalten werden weggelassen)
 
 Die Originale werden nie verändert.
 

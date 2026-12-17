@@ -1,9 +1,9 @@
 """Ablauf: analysieren → einordnen → Serien bilden → OCR → bewerten → auswählen → korrigieren/einsortieren."""
 from __future__ import annotations
 
-import csv
 import os
-from collections import defaultdict
+from collections import Counter, defaultdict
+from datetime import datetime
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -375,10 +375,42 @@ def _row(p: Photo, reg, selected: bool) -> dict:
                 bbox_quelle=p.bbox_source, ausgabe="", korrigiert="", winkel="")
 
 
+def _md_cell(v) -> str:
+    return str(v).replace("|", "\\|").replace("\n", " ")
+
+
+def _md_table(rows: list[dict], skip: tuple[str, ...] = ()) -> list[str]:
+    """Markdown-Tabelle; Spalten, die in allen Zeilen leer sind, entfallen."""
+    cols = [c for c in rows[0] if c not in skip and any(r[c] not in ("", None) for r in rows)]
+    lines = ["| " + " | ".join(cols) + " |", "|" + "|".join("---" for _ in cols) + "|"]
+    lines += ["| " + " | ".join(_md_cell(r[c]) for c in cols) + " |" for r in rows]
+    return lines
+
+
 def write_report(rows: list[dict], path: Path) -> None:
+    """Report als Markdown: Übersicht, eine Tabelle je Serie, dann die Bilder ohne Serie."""
     if not rows:
         return
-    with open(path, "w", newline="", encoding="utf-8-sig") as f:
-        w = csv.DictWriter(f, fieldnames=list(rows[0].keys()), delimiter=";")
-        w.writeheader()
-        w.writerows(rows)
+    n = Counter(r["kategorie"] for r in rows)
+    lines = ["# spotsel-Report",
+             "",
+             f"Erstellt: {datetime.now():%Y-%m-%d %H:%M} · {len(rows)} Bilder",
+             "",
+             "| Kategorie | Anzahl |", "|---|---|"]
+    order = [c for c in sorting.CATEGORIES if n[c]] + sorted(c for c in n if c not in sorting.CATEGORIES)
+    lines += [f"| {c or '–'} | {n[c]} |" for c in order]
+    series: dict[int, list[dict]] = defaultdict(list)
+    rest = []
+    for r in rows:
+        (series[r["serie"]] if r["serie"] != "" else rest).append(r)
+    for nr in sorted(series):
+        g = series[nr]
+        reg = next((r["kennzeichen"] for r in g if r["kennzeichen"]), "") or "–"
+        sel = [r["datei"] for r in g if r["ausgewaehlt"]]
+        lines += ["", f"## Serie {nr} · {reg} · {len(g)} Bilder", "",
+                  f"Ausgewählt: {', '.join(sel) if sel else '(keins)'}", ""]
+        lines += _md_table(g, skip=("serie", "kennzeichen"))   # stehen in der Überschrift
+    if rest:
+        lines += ["", f"## Ohne Serie · {len(rest)} Bilder", ""]
+        lines += _md_table(rest, skip=("serie",))
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
