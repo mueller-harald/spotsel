@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "spotsel"
+version = "0.1.0"
+description = "Beste Flugzeugfotos aus Serien auswählen, ausrichten, zuschneiden und Kennzeichen in die Metadaten schreiben"
+requires-python = ">=3.10"
+dependencies = ["numpy>=1.24", "opencv-python>=4.8", "pillow>=11.0", "pytesseract>=0.3.10"]
+
+[project.optional-dependencies]
+yolo = ["ultralytics>=8.3"]
+
+[project.scripts]
+spotsel = "spotsel.cli:main"
+
+[tool.setuptools]
+packages = ["spotsel"]
