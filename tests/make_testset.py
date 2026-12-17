@@ -8,10 +8,20 @@ import cv2
 from PIL import Image, ImageDraw, ImageFont, ImageFilter
 
 W, H = 4000, 2667
-FONT = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
+FONTS = ["/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", "C:/Windows/Fonts/arialbd.ttf",
+         "/System/Library/Fonts/Supplied/Arial Bold.ttf", "DejaVuSans-Bold.ttf"]
 
 
-def scene(reg, sunny=True, tilt=0.0, shift=0, blur=0.0, motion=0, livery=(30, 60, 160)):
+def font(size):
+    for f in FONTS:
+        try:
+            return ImageFont.truetype(f, size)
+        except OSError:
+            continue
+    return ImageFont.load_default(size)
+
+
+def scene(reg, sunny=True, tilt=0.0, shift=0, blur=0.0, motion=0, livery=(30, 60, 160), view="side"):
     im = Image.new("RGB", (W, H))
     d = ImageDraw.Draw(im)
     # Himmel
@@ -29,6 +39,19 @@ def scene(reg, sunny=True, tilt=0.0, shift=0, blur=0.0, motion=0, livery=(30, 60
     d.rectangle([0, int(H * 0.80), W, int(H * 0.86)], fill=(80, 80, 85) if sunny else (95, 95, 98))
     d.line([(0, int(H * 0.80)), (W, int(H * 0.80))], fill=(230, 230, 230), width=8)
 
+    if view == "none":                      # kein Flugzeug: nur Landschaft
+        return _finish(im, blur, motion, tilt)
+    if view == "front":                     # Flugzeug von vorn: Rumpf mittig, Leitwerk oben, Flügel seitlich
+        cx, cy = W // 2 + shift, int(H * 0.42)
+        body = (245, 245, 245) if sunny else (190, 190, 192)
+        d.polygon([(cx - 1500, cy + 40), (cx + 1500, cy + 40), (cx + 1500, cy + 90), (cx - 1500, cy + 90)], fill=body)
+        d.polygon([(cx - 40, cy - 650), (cx + 40, cy - 650), (cx + 40, cy), (cx - 40, cy)], fill=livery)
+        d.ellipse([cx - 230, cy - 230, cx + 230, cy + 230], fill=body)
+        for ex in (cx - 700, cx + 700):
+            d.ellipse([ex - 150, cy + 60, ex + 150, cy + 360], fill=(200, 200, 205))
+        d.ellipse([cx - 90, cy - 120, cx + 90, cy - 20], fill=(40, 40, 50))
+        return _finish(im, blur, motion, tilt)
+
     # Flugzeug
     ox = 450 + shift
     oy = int(H * 0.35)
@@ -44,9 +67,12 @@ def scene(reg, sunny=True, tilt=0.0, shift=0, blur=0.0, motion=0, livery=(30, 60
     d.rectangle([ox + 200, oy + 170, ox + 2700, oy + 200], fill=livery)
     d.line([(ox + 900, oy + 340), (ox + 900, oy + 560)], fill=(60, 60, 60), width=25)
     d.ellipse([ox + 860, oy + 540, ox + 940, oy + 620], fill=(20, 20, 20))
-    f = ImageFont.truetype(FONT, 95)
+    f = font(95)
     d.text((ox + 2200, oy + 200), reg, font=f, fill=(20, 20, 30))
+    return _finish(im, blur, motion, tilt)
 
+
+def _finish(im, blur, motion, tilt):
     if blur > 0:
         im = im.filter(ImageFilter.GaussianBlur(blur))
     arr = np.asarray(im)
@@ -87,6 +113,12 @@ def main(out):
     for i, kw in enumerate([dict(blur=0), dict(blur=1.2), dict(blur=0, shift=-200)]):
         save(scene("OE-LBA", True, livery=(200, 20, 20), **kw), out / f"IMG_{300 + i}.jpg",
              t3 + timedelta(seconds=0.6 * i))
+    # Serie 4: Flugzeug von vorn (→ specials), 1 min später
+    t4 = t3 + timedelta(seconds=60)
+    for i in range(2):
+        save(scene("", True, view="front", shift=100 * i), out / f"IMG_{400 + i}.jpg", t4 + timedelta(seconds=0.5 * i))
+    # Bild ohne Flugzeug (→ offtopic, nur mit YOLO erkennbar)
+    save(scene("", True, view="none"), out / "IMG_500.jpg", t4 + timedelta(seconds=90))
 
 
 if __name__ == "__main__":

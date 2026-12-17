@@ -40,6 +40,12 @@ class Photo:
     signature: np.ndarray | None = field(default=None, repr=False)
     score: float = 0.0
     group: int = -1
+    aircraft: bool | None = None                        # laut YOLO Flugzeug ja/nein, None = unbekannt
+    view: str = ""                                      # seite | front/heck | unten/oben | unklar
+    view_info: str = ""                                 # Messwerte der Ansichtsbestimmung
+    category: str = ""                                  # selected | offtopic | specials | trash | unsorted
+    reason: str = ""                                    # Begründung der Kategorie
+    error: str = ""                                     # Fehler beim Lesen/Analysieren
 
 
 def list_images(folder: Path, recursive: bool = False) -> list[Path]:

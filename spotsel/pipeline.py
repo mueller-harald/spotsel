@@ -1,4 +1,4 @@
-"""Ablauf: analysieren → Serien bilden → OCR → bewerten → auswählen → korrigieren → speichern."""
+"""Ablauf: analysieren → einordnen → Serien bilden → OCR → bewerten → auswählen → korrigieren/einsortieren."""
 from __future__ import annotations
 
 import csv
@@ -12,7 +12,7 @@ import cv2
 import numpy as np
 from PIL import Image, ImageOps
 
-from . import correct, detect, grouping, metadata, registration, scoring
+from . import correct, detect, grouping, metadata, registration, scoring, sorting
 from .imageio import Photo, downscale, list_images, pil_to_bgr, read_taken
 
 WORK_SIDE = 3200      # Analyseauflösung (JPEG wird per DCT-Skalierung schnell verkleinert geladen)
@@ -29,7 +29,7 @@ class Config:
     ocr_mode: str = "top"          # "top" | "all" | "none"
     ocr_top_n: int = 5
     detector: str = "auto"
-    yolo_model: str = "yolo11n.pt"
+    yolo_model: str = "yolo11n-seg.pt"
     level: bool = True
     max_level_angle: float = 8.0
     crop: bool = True
@@ -40,6 +40,12 @@ class Config:
     reg_tags: list[str] = field(default_factory=lambda: list(metadata.DEFAULT_TAGS))
     workers: int = max(1, (os.cpu_count() or 2) - 1)
     dry_run: bool = False
+    # Einordnung
+    specials: bool = True              # Front-/Heck-/Bauchansichten nach "specials"
+    min_side_aspect: float = 1.5       # Umriss schmaler (Breite/Höhe) → Ansicht von unten/oben
+    trash_sharp_rel: float = 0.7       # Schärfe unter diesem Anteil des schärfsten Serienbilds → trash
+    trash_score_rel: float = 0.5       # Score unter diesem Anteil des besten Serienbilds → trash
+    min_sharpness: float = 0.0         # absolute Mindestschärfe (0 = aus), siehe Report "schaerfe_abs"
 
 
 # ---------------------------------------------------------------- Laden
@@ -64,17 +70,21 @@ def analyze(path: Path, cfg: Config) -> Photo:
     work = _load_work(path)
     p.work_size = (work.shape[1], work.shape[0])
     small, s = downscale(work, SMALL_SIDE)
-    box_s, src = detect.detect_aircraft(small, cfg.detector, cfg.yolo_model)
+    det = detect.detect_aircraft(small, cfg.detector, cfg.yolo_model)
     # Horizont zuerst geraderichten; alle weiteren Analysen laufen auf dem geraden Bild
-    if cfg.level:
-        a = correct.horizon_angle(small, box_s, cfg.max_level_angle)
+    if cfg.level and det.source != "fallback":
+        a = correct.horizon_angle(small, det.box, cfg.max_level_angle)
         if a is not None and abs(a) >= 0.15:
             p.angle = a
             work = correct.rotate_image(work, a)
             small, s = downscale(work, SMALL_SIDE)
-            box_s, src = detect.detect_aircraft(small, cfg.detector, cfg.yolo_model)
+            det = detect.detect_aircraft(small, cfg.detector, cfg.yolo_model)
+    box_s, src = det.box, det.source
     p.bbox = _scale_box(box_s, 1 / s)            # in Arbeitsauflösung
     p.bbox_source = src
+    p.aircraft = det.aircraft
+    if src != "fallback":
+        p.view, p.view_info = detect.classify_view(det.mask, box_s, cfg.min_side_aspect)
     p.sharpness = scoring.sharpness(work, p.bbox)
     p.sun = scoring.sun_score(small, box_s)
     p.signature = grouping.color_signature(small, box_s)
@@ -98,7 +108,67 @@ def _pmap(fn, items, workers):
 
 class _Analyze:
     def __init__(self, cfg): self.cfg = cfg
-    def __call__(self, path): return analyze(path, self.cfg)
+
+    def __call__(self, path):
+        try:
+            return analyze(path, self.cfg)
+        except Exception as e:                 # defekte Datei o. Ä.: nicht den ganzen Lauf abbrechen
+            p = Photo(path=path, taken=read_taken(path))
+            p.error = f"{type(e).__name__}: {e}"
+            return p
+
+
+# ---------------------------------------------------------------- Einordnung
+
+def _preload_yolo(cfg: Config, log=print) -> None:
+    """Modell einmal im Hauptprozess laden (lädt es ggf. herunter), bevor die Worker starten –
+    sonst laden mehrere Prozesse gleichzeitig herunter und einzelne fallen still auf die Heuristik zurück."""
+    if cfg.detector in ("auto", "yolo") and not detect.yolo_available(cfg.yolo_model):
+        log("Hinweis: YOLO nicht verfügbar – Heuristik wird verwendet, "
+            "Bilder ohne Flugzeug werden nicht als offtopic erkannt.")
+
+
+def _rescue_missed_aircraft(photos: list[Photo], cfg: Config) -> None:
+    """Findet YOLO in einem Bild kein Flugzeug, liegt es aber zeitlich innerhalb einer Serie
+    mit erkannten Flugzeugen (z. B. angeschnitten, stark verwischt), gilt es nicht als offtopic,
+    sondern läuft normal mit (landet dann meist in trash)."""
+    hits = sorted(p.taken for p in photos if p.aircraft)
+    for p in photos:
+        if p.aircraft is False and any(abs((t - p.taken).total_seconds()) <= cfg.gap_seconds for t in hits):
+            p.aircraft = None
+
+def pre_categorize(p: Photo, cfg: Config) -> None:
+    """Kategorien, die ohne Serienvergleich feststehen: offtopic, specials (und Lesefehler)."""
+    if p.error:
+        p.category, p.reason = sorting.UNSORTED, f"Fehler: {p.error}"
+    elif p.aircraft is False:
+        p.category, p.reason = sorting.OFFTOPIC, "kein Flugzeug erkannt (YOLO)"
+    elif p.bbox_source == "fallback":            # ohne YOLO nicht sicher entscheidbar
+        p.category, p.reason = sorting.UNSORTED, "kein Flugzeug gefunden (ohne YOLO unsicher)"
+    elif cfg.specials and p.view in (detect.VIEW_FRONT, detect.VIEW_STEEP):
+        p.category, p.reason = sorting.SPECIALS, f"Ansicht {p.view}"
+
+
+def categorize_group(g: list[Photo], chosen: list[Photo], cfg: Config) -> None:
+    best = max(p.score for p in g) or 1.0
+    for p in g:
+        too_soft = cfg.min_sharpness > 0 and p.sharpness < cfg.min_sharpness
+        if p in chosen and not too_soft:
+            p.category, p.reason = sorting.SELECTED, ""
+            continue
+        reasons = []
+        if too_soft:
+            reasons.append(f"Schärfe {p.sharpness:.0f} < {cfg.min_sharpness:.0f}")
+        if p.sharp_rel < cfg.trash_sharp_rel:
+            reasons.append(f"unscharf ({p.sharp_rel:.0%} der Serie)")
+        if p.score < cfg.trash_score_rel * best:
+            reasons.append(f"Score {p.score / best:.0%} des besten")
+        if p.cut_off:
+            reasons.append("angeschnitten")
+        if reasons:
+            p.category, p.reason = sorting.TRASH, ", ".join(reasons)
+        else:
+            p.category, p.reason = sorting.UNSORTED, "brauchbar, nicht ausgewählt"
 
 
 # ---------------------------------------------------------------- Bewertung & Auswahl
@@ -217,16 +287,32 @@ def run_single(path: Path, out_dir: Path, cfg: Config, log=print) -> dict:
     return row
 
 
-def run_folder(folder: Path, out_dir: Path, cfg: Config, recursive: bool = False, log=print) -> list[dict]:
-    files = [f for f in list_images(folder, recursive) if out_dir.resolve() not in f.resolve().parents]
+def run_folder(folder: Path, out_dir: Path | None, cfg: Config, recursive: bool = False,
+               log=print) -> list[dict]:
+    """Ohne ``out_dir`` werden die Originale in Unterverzeichnisse von ``folder`` einsortiert."""
+    files = list_images(folder, recursive)
+    if out_dir is not None:
+        files = [f for f in files if out_dir.resolve() not in f.resolve().parents]
+    else:
+        files = [f for f in files if not sorting.is_sorted_path(f, folder)]
     log(f"{len(files)} Bilder gefunden, analysiere …")
+    _preload_yolo(cfg, log)
     photos = _pmap(_Analyze(cfg), files, cfg.workers)
+    _rescue_missed_aircraft(photos, cfg)
+    for p in photos:
+        pre_categorize(p, cfg)
+    pre = [p for p in photos if p.category]          # offtopic, specials, Lesefehler
+    cands = [p for p in photos if not p.category]
+    n_off = sum(p.category == sorting.OFFTOPIC for p in photos)
+    n_spec = sum(p.category == sorting.SPECIALS for p in photos)
+    if n_off or n_spec:
+        log(f"{n_off} ohne Flugzeug (offtopic), {n_spec} Front-/Heck-/Bauchansichten (specials)")
 
-    groups = grouping.group_photos(photos, cfg.gap_seconds, cfg.min_similarity)
+    groups = grouping.group_photos(cands, cfg.gap_seconds, cfg.min_similarity)
     log(f"{len(groups)} Serien (Objekte) erkannt")
 
     # OCR: alle Bilder oder nur die vorläufig besten je Serie
-    if cfg.ocr_mode != "none":
+    if cfg.ocr_mode != "none" and groups:
         todo = []
         for g in groups:
             score_group(g, cfg)
@@ -234,32 +320,42 @@ def run_folder(folder: Path, out_dir: Path, cfg: Config, recursive: bool = False
             todo += ranked if cfg.ocr_mode == "all" else ranked[:cfg.ocr_top_n]
         log(f"Kennzeichen-OCR für {len(todo)} Bilder …")
         done = {d.path: d for d in _pmap(ocr, todo, cfg.workers)}
-        photos = [done.get(p.path, p) for p in photos]
+        cands = [done.get(p.path, p) for p in cands]
         # Serien mit OCR-Ergebnissen neu bilden (trennt z. B. zwei Flugzeuge kurz hintereinander)
-        groups = grouping.group_photos(photos, cfg.gap_seconds, cfg.min_similarity)
+        groups = grouping.group_photos(cands, cfg.gap_seconds, cfg.min_similarity)
 
-    rows = []
     for gi, g in enumerate(groups):
         score_group(g, cfg)
         chosen = select(g, cfg)
-        reg = g[0].group_reg
-        for p in sorted(g, key=lambda p: p.taken):
-            row = _row(p, reg, p in chosen)
-            if p in chosen and not cfg.dry_run:
-                dst, angle = process_output(p, reg, out_dir, cfg)
-                row.update(ausgabe=dst.name, winkel=f"{angle:.2f}" if angle is not None else "")
-            rows.append(row)
-        log(f"  Serie {gi + 1:>3}: {len(g):>3} Bilder, Kennzeichen {reg or '–':<9} "
-            f"→ {', '.join(p.path.name for p in chosen)}")
+        categorize_group(g, chosen, cfg)
+        sel = [p for p in g if p.category == sorting.SELECTED]
+        log(f"  Serie {gi + 1:>3}: {len(g):>3} Bilder, Kennzeichen {g[0].group_reg or '–':<9} "
+            f"→ {', '.join(p.path.name for p in sel) or '(keins, alle zu unscharf)'}")
+
+    everything = sorted(cands + pre, key=lambda p: (p.taken, p.path.name))
+    rows = []
+    for p in everything:
+        row = _row(p, p.group_reg, p.category == sorting.SELECTED)
+        if not cfg.dry_run:
+            if out_dir is not None:
+                if p.category == sorting.SELECTED:
+                    dst, angle = process_output(p, p.group_reg, out_dir, cfg)
+                    row.update(ausgabe=dst.name, winkel=f"{angle:.2f}" if angle is not None else "")
+            else:
+                dst = sorting.move_to_category(p.path, folder, p.category)
+                row.update(ausgabe=str(dst.relative_to(folder)))
+        rows.append(row)
     return rows
 
 
 def _row(p: Photo, reg, selected: bool) -> dict:
-    return dict(serie=p.group + 1, datei=str(p.path.name), zeit=p.taken.isoformat(timespec="milliseconds"),
+    return dict(serie=p.group + 1 if p.group >= 0 else "", datei=str(p.path.name), zeit=p.taken.isoformat(timespec="milliseconds"),
                 kennzeichen=reg or "", ocr=p.reg_text or "", ocr_vollstaendig=f"{p.reg_complete:.2f}",
                 kennz_kriterium=f"{p.reg_score:.2f}", angeschnitten="ja" if p.cut_off else "",
                 schaerfe_rel=f"{p.sharp_rel:.3f}", sonne=f"{p.sun:.3f}",
                 score=f"{p.score:.3f}", ausgewaehlt="ja" if selected else "",
+                kategorie=p.category, grund=p.reason, ansicht=p.view, ansicht_messung=p.view_info,
+                schaerfe_abs=f"{p.sharpness:.0f}",
                 bbox_quelle=p.bbox_source, ausgabe="", winkel="")
 
 

@@ -1,12 +1,14 @@
-"""Kommandozeile:  python -m spotsel EINGABE -o AUSGABE [Optionen]"""
+"""Kommandozeile:  python -m spotsel EINGABE [-o AUSGABE] [Optionen]"""
 from __future__ import annotations
 
 import argparse
+from collections import Counter
 import sys
 from pathlib import Path
 
-from . import __version__, metadata
+from . import __version__, metadata, registration
 from .pipeline import Config, run_folder, run_single, write_report
+from .sorting import CATEGORIES
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -14,9 +16,13 @@ def build_parser() -> argparse.ArgumentParser:
         prog="spotsel",
         description="Wählt aus Serien von Flugzeugfotos die besten Bilder aus (Schärfe, Sonne, "
                     "Kennzeichen), richtet den Horizont gerade, croppt formatfüllend und schreibt "
-                    "das Kennzeichen in die Metadaten.")
+                    "das Kennzeichen in die Metadaten. Ohne -o werden die Originale eines Ordners "
+                    "in die Unterverzeichnisse selected, offtopic, specials, trash und unsorted "
+                    "verschoben.")
     ap.add_argument("eingabe", type=Path, help="Bilddatei (nur Korrekturen) oder Verzeichnis")
-    ap.add_argument("-o", "--output", type=Path, required=True, help="Ausgabeverzeichnis (separat)")
+    ap.add_argument("-o", "--output", type=Path,
+                    help="Ausgabeverzeichnis für korrigierte Kopien der Auswahl. Ohne -o werden die "
+                         "Originale im Eingabeordner einsortiert (verschoben, unverändert).")
     ap.add_argument("-r", "--recursive", action="store_true", help="Unterverzeichnisse einbeziehen")
 
     g = ap.add_argument_group("Serien & Auswahl")
@@ -27,7 +33,19 @@ def build_parser() -> argparse.ArgumentParser:
                    help="OCR für die besten N je Serie (top), alle Bilder oder gar nicht")
     g.add_argument("--ocr-top", type=int, default=5, help="N für --ocr top (5)")
     g.add_argument("--detector", choices=["auto", "yolo", "heuristic"], default="auto")
-    g.add_argument("--yolo-model", default="yolo11n.pt")
+    g.add_argument("--yolo-model", default="yolo11n-seg.pt",
+                   help="YOLO-Modell; ein Segmentierungsmodell (-seg) wird für die Ansichtserkennung gebraucht")
+
+    e = ap.add_argument_group("Einsortieren")
+    e.add_argument("--no-specials", action="store_true",
+                   help="Front-/Heck-/Bauchansichten nicht aussortieren")
+    e.add_argument("--trash-sharp", type=float, default=0.7,
+                   help="trash, wenn Schärfe unter diesem Anteil des schärfsten Serienbilds (0.7)")
+    e.add_argument("--trash-score", type=float, default=0.5,
+                   help="trash, wenn Score unter diesem Anteil des besten Serienbilds (0.5)")
+    e.add_argument("--min-sharpness", type=float, default=0.0,
+                   help="absolute Mindestschärfe, sonst trash – auch für die Auswahl (0 = aus); "
+                        "Werte siehe Report-Spalte schaerfe_abs")
 
     k = ap.add_argument_group("Korrekturen")
     k.add_argument("--no-level", action="store_true", help="Horizont nicht geraderichten")
@@ -50,27 +68,39 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv=None) -> int:
+    for stream in (sys.stdout, sys.stderr):   # Windows-Konsole/Umleitung: Sonderzeichen nicht fatal
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="replace")
     a = build_parser().parse_args(argv)
     src: Path = a.eingabe
-    out: Path = a.output
+    out: Path | None = a.output
     if not src.exists():
         print(f"Nicht gefunden: {src}", file=sys.stderr)
         return 2
-    if src.is_dir() and out.resolve() == src.resolve():
-        print("Das Ausgabeverzeichnis muss vom Eingabeverzeichnis verschieden sein.", file=sys.stderr)
+    if src.is_file() and out is None:
+        print("Für eine einzelne Datei bitte ein Ausgabeverzeichnis mit -o angeben.", file=sys.stderr)
         return 2
-    out.mkdir(parents=True, exist_ok=True)
+    if out is not None:
+        if src.is_dir() and out.resolve() == src.resolve():
+            print("Das Ausgabeverzeichnis muss vom Eingabeverzeichnis verschieden sein.", file=sys.stderr)
+            return 2
+        out.mkdir(parents=True, exist_ok=True)
 
     cfg = Config(gap_seconds=a.gap, per_object=a.per_object,
                  weights=tuple(float(x) for x in a.weights.split(",")),
                  ocr_mode=a.ocr, ocr_top_n=a.ocr_top, detector=a.detector, yolo_model=a.yolo_model,
                  level=not a.no_level, max_level_angle=a.max_angle, crop=not a.no_crop,
                  aspect=a.aspect, margin_x=a.margin, margin_y=a.margin_v, quality=a.quality,
-                 dry_run=a.dry_run)
+                 dry_run=a.dry_run, specials=not a.no_specials, trash_sharp_rel=a.trash_sharp,
+                 trash_score_rel=a.trash_score, min_sharpness=a.min_sharpness)
     if a.reg_tag:
         cfg.reg_tags = a.reg_tag
     if a.workers:
         cfg.workers = a.workers
+    if cfg.ocr_mode != "none" and not registration.available():
+        print("Hinweis: Tesseract-OCR nicht gefunden – Kennzeichen werden nicht gelesen "
+              "(Installation siehe README).")
+        cfg.ocr_mode = "none"
     if not metadata.exiftool_path():
         print("Hinweis: ExifTool nicht gefunden – Kennzeichen wird nur als XMP/Windows-Stichwort "
               "geschrieben, IPTC entfällt.")
@@ -79,9 +109,18 @@ def main(argv=None) -> int:
         rows = [run_single(src, out, cfg)]
     else:
         rows = run_folder(src, out, cfg, recursive=a.recursive)
-    write_report(rows, out / "spotsel_report.csv")
-    n_sel = sum(1 for r in rows if r["ausgewaehlt"])
-    print(f"Fertig: {n_sel} Bilder ausgewählt, Report: {out / 'spotsel_report.csv'}")
+    report = (out if out is not None else src) / "spotsel_report.csv"
+    write_report(rows, report)
+    if not rows:
+        print("Keine (neuen) Bilder gefunden.")
+    elif out is None:
+        n = Counter(r["kategorie"] for r in rows)
+        what = "würden verschoben" if a.dry_run else "verschoben"
+        print(f"Fertig ({what}): " + ", ".join(f"{c} {n[c]}" for c in CATEGORIES if n[c]))
+        print(f"Report: {report}")
+    else:
+        n_sel = sum(1 for r in rows if r["ausgewaehlt"])
+        print(f"Fertig: {n_sel} Bilder ausgewählt, Report: {report}")
     return 0
 
 

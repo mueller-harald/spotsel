@@ -98,6 +98,17 @@ def _ocr_lines(img: np.ndarray):
     return list(lines.values())
 
 
+def available() -> bool:
+    """pytesseract installiert *und* das Tesseract-Programm auffindbar?"""
+    if pytesseract is None:
+        return False
+    try:
+        pytesseract.get_tesseract_version()
+        return True
+    except Exception:
+        return False
+
+
 def read_registration(bgr_full: np.ndarray, bbox_full, target_width: int = 2000) -> RegResult | None:
     if pytesseract is None:
         return None
