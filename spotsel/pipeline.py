@@ -46,6 +46,7 @@ class Config:
     trash_sharp_rel: float = 0.7       # Schärfe unter diesem Anteil des schärfsten Serienbilds → trash
     trash_score_rel: float = 0.5       # Score unter diesem Anteil des besten Serienbilds → trash
     min_sharpness: float = 0.0         # absolute Mindestschärfe (0 = aus), siehe Report "schaerfe_abs"
+    corrected_copy: bool = True        # ohne -o: korrigierte Kopie der Auswahl neben dem Original
 
 
 # ---------------------------------------------------------------- Laden
@@ -245,7 +246,10 @@ def select(g: list[Photo], cfg: Config) -> list[Photo]:
 
 # ---------------------------------------------------------------- Korrektur & Speichern
 
-def process_output(p: Photo, reg: str | None, out_dir: Path, cfg: Config) -> tuple[Path, float | None]:
+def process_output(p: Photo, reg: str | None, out_dir: Path, cfg: Config,
+                   name: str | None = None) -> tuple[Path, float | None]:
+    """Korrigiert (Horizont, Zuschnitt) und speichert als neue JPEG-Datei; vorhandene Dateien
+    (auch das Original) werden nie überschrieben."""
     im = ImageOps.exif_transpose(Image.open(p.path))
     full = pil_to_bgr(im)
     H, W = full.shape[:2]
@@ -262,10 +266,10 @@ def process_output(p: Photo, reg: str | None, out_dir: Path, cfg: Config) -> tup
         x, y, w, h = valid
         full = full[y:y + h, x:x + w]
 
-    name = f"{p.taken:%Y%m%d_%H%M%S}_{reg or 'unbekannt'}_{p.path.stem}.jpg"
+    name = name or f"{p.taken:%Y%m%d_%H%M%S}_{reg or 'unbekannt'}_{p.path.stem}.jpg"
     dst = out_dir / name
     i = 2
-    while dst.exists():
+    while dst.exists() or dst.resolve() == p.path.resolve():
         dst = out_dir / f"{Path(name).stem}_{i}.jpg"; i += 1
     rgb = Image.fromarray(cv2.cvtColor(full, cv2.COLOR_BGR2RGB))
     metadata.save_jpeg(rgb, p.path, dst, reg, cfg.quality, cfg.reg_tags)
@@ -344,8 +348,20 @@ def run_folder(folder: Path, out_dir: Path | None, cfg: Config, recursive: bool 
             else:
                 dst = sorting.move_to_category(p.path, folder, p.category)
                 row.update(ausgabe=str(dst.relative_to(folder)))
+                if p.category == sorting.SELECTED and cfg.corrected_copy:
+                    p.path = dst                      # Original liegt jetzt in selected/
+                    copy, angle = process_output(p, p.group_reg, dst.parent, cfg,
+                                                 name=corrected_name(dst, p.group_reg))
+                    row.update(korrigiert=str(copy.relative_to(folder)),
+                               winkel=f"{angle:.2f}" if angle is not None else "")
         rows.append(row)
     return rows
+
+
+def corrected_name(original: Path, reg: str | None) -> str:
+    """IMG_1234.jpg → IMG_1234_D-AIBA_korr.jpg (ohne gelesenes Kennzeichen: IMG_1234_korr.jpg).
+    Beginnt mit dem Originalnamen, steht also im Explorer direkt neben dem Original."""
+    return f"{original.stem}_{reg}_korr.jpg" if reg else f"{original.stem}_korr.jpg"
 
 
 def _row(p: Photo, reg, selected: bool) -> dict:
@@ -356,7 +372,7 @@ def _row(p: Photo, reg, selected: bool) -> dict:
                 score=f"{p.score:.3f}", ausgewaehlt="ja" if selected else "",
                 kategorie=p.category, grund=p.reason, ansicht=p.view, ansicht_messung=p.view_info,
                 schaerfe_abs=f"{p.sharpness:.0f}",
-                bbox_quelle=p.bbox_source, ausgabe="", winkel="")
+                bbox_quelle=p.bbox_source, ausgabe="", korrigiert="", winkel="")
 
 
 def write_report(rows: list[dict], path: Path) -> None:

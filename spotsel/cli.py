@@ -22,7 +22,9 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("eingabe", type=Path, help="Bilddatei (nur Korrekturen) oder Verzeichnis")
     ap.add_argument("-o", "--output", type=Path,
                     help="Ausgabeverzeichnis für korrigierte Kopien der Auswahl. Ohne -o werden die "
-                         "Originale im Eingabeordner einsortiert (verschoben, unverändert).")
+                         "Originale im Eingabeordner einsortiert (verschoben, unverändert); "
+                         "von den ausgewählten entsteht in selected/ zusätzlich eine korrigierte "
+                         "Kopie *_korr.jpg.")
     ap.add_argument("-r", "--recursive", action="store_true", help="Unterverzeichnisse einbeziehen")
 
     g = ap.add_argument_group("Serien & Auswahl")
@@ -37,6 +39,8 @@ def build_parser() -> argparse.ArgumentParser:
                    help="YOLO-Modell; ein Segmentierungsmodell (-seg) wird für die Ansichtserkennung gebraucht")
 
     e = ap.add_argument_group("Einsortieren")
+    e.add_argument("--no-copy", action="store_true",
+                   help="ohne -o keine korrigierte Kopie der ausgewählten Bilder anlegen")
     e.add_argument("--no-specials", action="store_true",
                    help="Front-/Heck-/Bauchansichten nicht aussortieren")
     e.add_argument("--trash-sharp", type=float, default=0.7,
@@ -91,7 +95,7 @@ def main(argv=None) -> int:
                  ocr_mode=a.ocr, ocr_top_n=a.ocr_top, detector=a.detector, yolo_model=a.yolo_model,
                  level=not a.no_level, max_level_angle=a.max_angle, crop=not a.no_crop,
                  aspect=a.aspect, margin_x=a.margin, margin_y=a.margin_v, quality=a.quality,
-                 dry_run=a.dry_run, specials=not a.no_specials, trash_sharp_rel=a.trash_sharp,
+                 dry_run=a.dry_run, specials=not a.no_specials, corrected_copy=not a.no_copy, trash_sharp_rel=a.trash_sharp,
                  trash_score_rel=a.trash_score, min_sharpness=a.min_sharpness)
     if a.reg_tag:
         cfg.reg_tags = a.reg_tag
