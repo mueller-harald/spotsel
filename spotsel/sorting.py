@@ -13,15 +13,17 @@ from .imageio import SUPPORTED
 
 SELECTED, OFFTOPIC, SPECIALS, TRASH, UNSORTED = "selected", "offtopic", "specials", "trash", "unsorted"
 CATEGORIES = (SELECTED, OFFTOPIC, SPECIALS, TRASH, UNSORTED)
+READY = "ready"                         # korrigierte Kopien der Auswahl (keine Kategorie)
+SORTED_DIRS = CATEGORIES + (READY,)       # beim nächsten Lauf nicht erneut einlesen
 
 
 def is_sorted_path(path: Path, root: Path) -> bool:
-    """Liegt die Datei bereits in einem Kategorie-Verzeichnis unter ``root``?"""
+    """Liegt die Datei bereits in einem Kategorie- oder ready-Verzeichnis unter ``root``?"""
     try:
         rel = path.resolve().relative_to(root.resolve())
     except ValueError:
         return False
-    return len(rel.parts) > 1 and rel.parts[0].lower() in CATEGORIES
+    return len(rel.parts) > 1 and rel.parts[0].lower() in SORTED_DIRS
 
 
 def companions(path: Path) -> list[Path]:
@@ -49,3 +51,11 @@ def move_to_category(path: Path, root: Path, category: str) -> Path:
     for f in files:
         f.rename(target(f, suffix))
     return target(path, suffix)
+
+
+def ready_dir(original: Path, root: Path) -> Path:
+    """root/selected/<Unterordner>/IMG.jpg → root/ready/<Unterordner>/ (wird angelegt)."""
+    rel = original.parent.resolve().relative_to((root / SELECTED).resolve())
+    d = root / READY / rel
+    d.mkdir(parents=True, exist_ok=True)
+    return d

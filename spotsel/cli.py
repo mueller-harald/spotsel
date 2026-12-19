@@ -23,7 +23,7 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("-o", "--output", type=Path,
                     help="Ausgabeverzeichnis für korrigierte Kopien der Auswahl. Ohne -o werden die "
                          "Originale im Eingabeordner einsortiert (verschoben, unverändert); "
-                         "von den ausgewählten entsteht in selected/ zusätzlich eine korrigierte "
+                         "von den ausgewählten entsteht in ready/ zusätzlich eine korrigierte "
                          "Kopie *_korr.jpg.")
     ap.add_argument("-r", "--recursive", action="store_true", help="Unterverzeichnisse einbeziehen")
 
@@ -42,7 +42,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     e = ap.add_argument_group("Einsortieren")
     e.add_argument("--no-copy", action="store_true",
-                   help="ohne -o keine korrigierte Kopie der ausgewählten Bilder anlegen")
+                   help="ohne -o keine korrigierte Kopie der ausgewählten Bilder in ready/ anlegen")
     e.add_argument("--no-specials", action="store_true",
                    help="Front-/Heck-/Bauchansichten nicht aussortieren")
     e.add_argument("--trash-sharp", type=float, default=0.7,

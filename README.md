@@ -27,7 +27,7 @@ formatfüllend zu und schreibt das erkannte Kennzeichen in die Metadaten.
 
 ```bash
 # Ordner einsortieren: Originale werden in Unterverzeichnisse verschoben,
-# von der Auswahl entsteht zusätzlich eine korrigierte Kopie (siehe unten)
+# von der Auswahl entsteht zusätzlich eine korrigierte Kopie in ready/ (siehe unten)
 python -m spotsel "D:\Spotting\2026-12-10 ZRH"
 
 # ganzer Tag/Flughafen: Serien erkennen, je Flugzeug 1–2 Bilder auswählen und korrigiert kopieren
@@ -47,19 +47,20 @@ Die Originale werden **unverändert verschoben**, in Unterverzeichnisse des Eing
 
 | Verzeichnis | Inhalt |
 |---|---|
-| `selected` | die 1–2 besten Bilder je Flugzeug, dazu je eine korrigierte Kopie `*_korr.jpg` |
+| `selected` | die 1–2 besten Bilder je Flugzeug (Originale) |
 | `offtopic` | Bilder ohne Flugzeug (nur mit YOLO erkennbar) |
 | `specials` | Flugzeug nicht annähernd von der Seite: von vorn/hinten, von unten/oben, steile Schräglage |
 | `trash` | unscharf (< 70 % der Schärfe des besten Serienbilds), sehr schlechter Score (< 50 % des besten) oder vom Bildrand angeschnitten |
 | `unsorted` | alles Übrige: brauchbare, aber nicht ausgewählte Bilder, unlesbare Dateien |
+| `ready` | korrigierte Kopien der Bilder aus `selected` (`*_korr.jpg`) |
 
-- In `selected` entsteht neben jedem Original eine korrigierte Kopie (Horizont gerade,
+- Von jedem Bild in `selected` entsteht in `ready` eine korrigierte Kopie (Horizont gerade,
   formatfüllend zugeschnitten, Kennzeichen in den Metadaten):
   `IMG_1234.jpg` → `IMG_1234_D-AIBA_korr.jpg`, ohne gelesenes Kennzeichen `IMG_1234_korr.jpg`.
-  Das Original bleibt unverändert; `--no-copy` schaltet die Kopie ab.
+  Das Original bleibt unverändert in `selected`; `--no-copy` schaltet die Kopie ab.
 - Begleitdateien mit gleichem Namen (RAW, XMP, z. B. `IMG_1234.CR3`, `IMG_1234.xmp`) wandern mit.
 - Nichts wird überschrieben; bei gleichem Namen wird `_2`, `_3` … angehängt.
-- Mit `-r` bleibt die Ordnerstruktur erhalten (`selected/Unterordner/…`); bereits
+- Mit `-r` bleibt die Ordnerstruktur erhalten (`selected/Unterordner/…`, `ready/Unterordner/…`); bereits
   einsortierte Bilder werden bei einem weiteren Lauf übersprungen.
 - `--dry-run` zeigt nur im Report (`spotsel_report.md` im Eingabeordner), was wohin käme.
   Die Spalten `kategorie` und `grund` erklären jede Entscheidung.
@@ -93,7 +94,7 @@ Die Originale werden nie verändert.
 | `--margin` | 0.06 | Luft links/rechts, Anteil der Flugzeuglänge |
 | `--max-angle` | 8 | größte Horizontkorrektur in Grad |
 | `--no-level`, `--no-crop` | | Korrektur abschalten |
-| `--no-copy` | | ohne `-o`: keine korrigierte Kopie in `selected` |
+| `--no-copy` | | ohne `-o`: keine korrigierte Kopie in `ready` |
 | `--no-specials` | | Front-/Heck-/Bauchansichten nicht aussortieren |
 | `--trash-sharp` | 0.7 | trash unter diesem Anteil der Schärfe des schärfsten Serienbilds |
 | `--trash-score` | 0.5 | trash unter diesem Anteil des besten Scores der Serie |

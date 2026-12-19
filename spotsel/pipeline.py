@@ -47,7 +47,7 @@ class Config:
     trash_sharp_rel: float = 0.7       # Schärfe unter diesem Anteil des schärfsten Serienbilds → trash
     trash_score_rel: float = 0.5       # Score unter diesem Anteil des besten Serienbilds → trash
     min_sharpness: float = 0.0         # absolute Mindestschärfe (0 = aus), siehe Report "schaerfe_abs"
-    corrected_copy: bool = True        # ohne -o: korrigierte Kopie der Auswahl neben dem Original
+    corrected_copy: bool = True        # ohne -o: korrigierte Kopie der Auswahl in ready/
 
 
 # ---------------------------------------------------------------- Laden
@@ -365,7 +365,7 @@ def run_folder(folder: Path, out_dir: Path | None, cfg: Config, recursive: bool 
                 row.update(ausgabe=str(dst.relative_to(folder)))
                 if p.category == sorting.SELECTED and cfg.corrected_copy:
                     p.path = dst                      # Original liegt jetzt in selected/
-                    copy, angle = process_output(p, p.group_reg, dst.parent, cfg,
+                    copy, angle = process_output(p, p.group_reg, sorting.ready_dir(dst, folder), cfg,
                                                  name=corrected_name(dst, p.group_reg))
                     row.update(korrigiert=str(copy.relative_to(folder)),
                                winkel=f"{angle:.2f}" if angle is not None else "")
@@ -375,7 +375,7 @@ def run_folder(folder: Path, out_dir: Path | None, cfg: Config, recursive: bool 
 
 def corrected_name(original: Path, reg: str | None) -> str:
     """IMG_1234.jpg → IMG_1234_D-AIBA_korr.jpg (ohne gelesenes Kennzeichen: IMG_1234_korr.jpg).
-    Beginnt mit dem Originalnamen, steht also im Explorer direkt neben dem Original."""
+    Beginnt mit dem Originalnamen; landet in ready/ mit derselben Unterordner-Struktur wie selected/."""
     return f"{original.stem}_{reg}_korr.jpg" if reg else f"{original.stem}_korr.jpg"
 
 
